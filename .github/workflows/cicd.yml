@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Install mockgen (if needed)
+        run: go install github.com/golang/mock/mockgen@latest
+
+      - name: Generate mocks
+        run: mockgen -source=internal/repository/postgres.go -destination=internal/repository/mock_repository.go -package=repository
+
+      - name: Run unit tests
+        run: go test -v ./internal/...
+
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@v3
+
+      - name: Run integration tests (requires Docker)
+        run: go test -v ./tests/integration/...
+        env:
+          INTEGRATION: "true"
+
+      # Для E2E тестов нужно сначала запустить приложение и БД
+      - name: Start services with Docker Compose
+        run: docker-compose -f deployments/docker-compose.yml up -d
+
+      - name: Wait for services to be ready
+        run: sleep 10
+
+      - name: Run E2E tests
+        run: go test -v ./tests/e2e/...
+        env:
+          API_URL: http://localhost:8080
+
+      - name: Stop services
+        if: always()
+        run: docker-compose -f deployments/docker-compose.yml down
