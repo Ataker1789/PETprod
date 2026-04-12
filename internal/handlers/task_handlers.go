@@ -3,10 +3,12 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/Ataker1789/PETprod/internal/service"
+	"github.com/Ataker1789/PETprod/internal/models"
 	"github.com/gorilla/mux"
 )
 
@@ -18,13 +20,22 @@ func NewTaskHandlers(svc *service.TaskService) *TaskHandlers {
 	return &TaskHandlers{service: svc}
 }
 
+// writeJSON пишет JSON-ответ и логирует ошибку кодирования.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("writeJSON encode error: %v", err)
+	}
+}
+
 func (h *TaskHandlers) CreateTask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
+		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	task, err := h.service.CreateTask(req.Title, req.Description)
@@ -32,25 +43,28 @@ func (h *TaskHandlers) CreateTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(task)
+	writeJSON(w, http.StatusCreated, task)
 }
 
 func (h *TaskHandlers) GetTask(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
-	id, _ := strconv.Atoi(vars["id"])
+	id, err := strconv.Atoi(vars["id"])
+	if err != nil {
+		http.Error(w, "invalid task id", http.StatusBadRequest)
+		return
+	}
 	task, err := h.service.GetTask(id)
 	if err != nil {
+		// Ошибка БД — 500
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if task == nil {
+		// Задача не найдена — 404
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(task)
+	writeJSON(w, http.StatusOK, task)
 }
 
 func (h *TaskHandlers) GetAllTasks(w http.ResponseWriter, r *http.Request) {
@@ -59,20 +73,27 @@ func (h *TaskHandlers) GetAllTasks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tasks)
+	// Возвращаем пустой массив вместо null
+	if tasks == nil {
+    	tasks = []models.Task{}
+	}
+	writeJSON(w, http.StatusOK, tasks)
 }
 
 func (h *TaskHandlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
-	id, _ := strconv.Atoi(vars["id"])
+	id, err := strconv.Atoi(vars["id"])
+	if err != nil {
+		http.Error(w, "invalid task id", http.StatusBadRequest)
+		return
+	}
 	var req struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
 		Completed   bool   `json:"completed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
+		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	task, err := h.service.UpdateTask(id, req.Title, req.Description, req.Completed)
@@ -84,15 +105,17 @@ func (h *TaskHandlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(task)
+	writeJSON(w, http.StatusOK, task)
 }
 
 func (h *TaskHandlers) DeleteTask(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
-	id, _ := strconv.Atoi(vars["id"])
-	err := h.service.DeleteTask(id)
+	id, err := strconv.Atoi(vars["id"])
 	if err != nil {
+		http.Error(w, "invalid task id", http.StatusBadRequest)
+		return
+	}
+	if err := h.service.DeleteTask(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -1,0 +1,277 @@
+# PETprod — REST API Task Manager
+
+Учебный pet-проект: REST API-сервис для управления задачами (TODO) с **полным циклом тестирования** и настроенным CI/CD через GitHub Actions.
+
+Цель проекта — продемонстрировать практику тестирования на Go: от unit-тестов с моками до E2E и нагрузочных тестов.
+
+---
+
+## Содержание
+
+- [Технологический стек](#технологический-стек)
+- [Архитектура](#архитектура)
+- [API](#api)
+- [Быстрый старт](#быстрый-старт)
+- [Тестирование](#тестирование)
+- [CI/CD](#cicd)
+- [Структура проекта](#структура-проекта)
+
+---
+
+## Технологический стек
+
+| Категория | Инструменты |
+|-----------|-------------|
+| Язык | Go 1.23 |
+| HTTP-роутер | gorilla/mux |
+| База данных | PostgreSQL 15 |
+| Контейнеризация | Docker, Docker Compose |
+| Unit-тесты | testify, gomock |
+| Интеграционные тесты | dockertest (PostgreSQL в контейнере) |
+| E2E-тесты | testify + HTTP-клиент |
+| Нагрузочные тесты | Go goroutines + sync.WaitGroup |
+| CI/CD | GitHub Actions |
+
+---
+
+## Архитектура
+
+Проект построен на чистой слоистой архитектуре:
+
+```
+HTTP Request
+    │
+    ▼
+┌─────────────┐
+│  Handlers   │  ← разбор запроса, формирование ответа
+└──────┬──────┘
+       │
+       ▼
+┌─────────────┐
+│   Service   │  ← бизнес-логика, валидация
+└──────┬──────┘
+       │
+       ▼
+┌─────────────┐
+│ Repository  │  ← работа с PostgreSQL
+└─────────────┘
+```
+
+Каждый слой зависит только от интерфейса нижнего слоя, что позволяет легко подменять реализации (например, для тестов через моки).
+
+---
+
+## API
+
+Базовый URL: `http://localhost:8080`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| `POST` | `/tasks` | Создать задачу |
+| `GET` | `/tasks` | Получить все задачи |
+| `GET` | `/tasks/{id}` | Получить задачу по ID |
+| `PUT` | `/tasks/{id}` | Обновить задачу |
+| `DELETE` | `/tasks/{id}` | Удалить задачу |
+
+### Примеры запросов
+
+**Создать задачу:**
+```bash
+curl -X POST http://localhost:8080/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Купить молоко", "description": "2 литра"}'
+```
+
+**Ответ:**
+```json
+{
+  "id": 1,
+  "title": "Купить молоко",
+  "description": "2 литра",
+  "completed": false,
+  "created_at": "2025-01-01T12:00:00Z"
+}
+```
+
+**Обновить задачу:**
+```bash
+curl -X PUT http://localhost:8080/tasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Купить молоко", "description": "2 литра", "completed": true}'
+```
+
+**Удалить задачу:**
+```bash
+curl -X DELETE http://localhost:8080/tasks/1
+```
+
+---
+
+## Быстрый старт
+
+### Требования
+
+- [Go 1.23+](https://go.dev/dl/)
+- [Docker](https://docs.docker.com/get-docker/) и Docker Compose
+- [mockgen](https://github.com/golang/mock) (для генерации моков)
+
+### 1. Клонировать репозиторий
+
+```bash
+git clone https://github.com/Ataker1789/PETprod.git
+cd PETprod
+```
+
+### 2. Настроить переменные окружения
+
+```bash
+cp .env.example .env
+```
+
+При необходимости отредактируйте `.env`:
+
+```env
+DB_HOST=localhost
+DB_PORT=5432
+DB_USER=user
+DB_PASSWORD=password
+DB_NAME=todo
+```
+
+### 3. Запустить через Docker Compose (рекомендуется)
+
+```bash
+docker compose -f deployments/docker-compose.yml up --build
+```
+
+Сервис будет доступен на `http://localhost:8080`.
+
+### 4. Запустить локально (без Docker)
+
+```bash
+# Запустить только PostgreSQL
+docker compose -f deployments/docker-compose.yml up postgres -d
+
+# Запустить приложение
+go run ./cmd/api/main.go
+```
+
+---
+
+## Тестирование
+
+### Unit-тесты
+
+Тестируют бизнес-логику сервиса в изоляции от БД с помощью моков (gomock).
+
+```bash
+# Сгенерировать моки (нужно один раз)
+go install github.com/golang/mock/mockgen@latest
+mockgen -source=internal/repository/postgres.go \
+        -destination=internal/repository/mock_repository.go \
+        -package=repository
+
+# Запустить unit-тесты
+go test -v ./internal/...
+```
+
+### Интеграционные тесты
+
+Тестируют реальную работу репозитория с PostgreSQL, поднятым в Docker-контейнере через dockertest. Docker должен быть запущен.
+
+```bash
+go test -v ./tests/integration/...
+```
+
+### E2E-тесты
+
+Тестируют полный жизненный цикл задачи через HTTP: `POST → GET → PUT → DELETE`. Приложение должно быть запущено.
+
+```bash
+# Запустить приложение и БД
+docker compose -f deployments/docker-compose.yml up -d
+
+# Запустить E2E-тесты
+API_URL=http://localhost:8080 go test -v ./tests/e2e/...
+```
+
+### Нагрузочный тест
+
+Параллельно создаёт 100 задач и замеряет время выполнения. Приложение должно быть запущено.
+
+```bash
+go run ./tests/load/main.go
+```
+
+### Все тесты разом
+
+```bash
+# Запустить unit + интеграционные
+go test -v ./internal/... ./tests/integration/...
+
+# Запустить все включая E2E
+docker compose -f deployments/docker-compose.yml up -d
+API_URL=http://localhost:8080 go test -v ./...
+```
+
+---
+
+## CI/CD
+
+GitHub Actions запускается автоматически при каждом пуше в `main`, `master`, `develop` и при открытии Pull Request.
+
+**Пайплайн:**
+1. Генерация моков
+2. Unit-тесты (`./internal/...`)
+3. Интеграционные тесты с Docker (`./tests/integration/...`)
+4. Поднятие сервисов через Docker Compose
+5. E2E-тесты (`./tests/e2e/...`)
+6. Остановка сервисов
+
+Конфигурация: `.github/workflows/cicd.yml`
+
+---
+
+## Структура проекта
+
+```
+PETprod/
+├── .github/
+│   └── workflows/
+│       └── cicd.yml          # CI/CD пайплайн
+├── cmd/
+│   └── api/
+│       └── main.go           # Точка входа приложения
+├── deployments/
+│   ├── docker-compose.yml    # Запуск приложения + БД
+│   └── Dockerfile            # Образ приложения
+├── internal/
+│   ├── handlers/
+│   │   └── task_handlers.go  # HTTP-обработчики
+│   ├── models/
+│   │   └── task.go           # Модель задачи
+│   ├── repository/
+│   │   ├── postgres.go       # Реализация репозитория
+│   │   └── mock_repository.go # Авто-генерированный мок
+│   └── service/
+│       ├── task_service.go   # Бизнес-логика
+│       └── task_service_test.go # Unit-тесты
+├── tests/
+│   ├── e2e/
+│   │   └── api_test.go       # E2E-тесты
+│   ├── integration/
+│   │   └── postgres_repo_test.go # Интеграционные тесты
+│   └── load/
+│       └── main.go           # Нагрузочный тест
+├── .env.example              # Пример переменных окружения
+├── .gitignore
+├── go.mod
+├── go.sum
+└── README.md
+```
+
+---
+
+## Лицензия
+
+MIT

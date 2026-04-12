@@ -1,6 +1,6 @@
 module github.com/Ataker1789/PETprod
 
-go 1.25.2
+go 1.25.0
 
 require (
 	github.com/golang/mock v1.6.0

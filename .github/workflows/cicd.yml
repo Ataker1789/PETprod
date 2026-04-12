@@ -12,14 +12,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5          # Node.js 22
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version: '1.23'
+          cache: true                       # ускоряет загрузку модулей
 
-      - name: Install mockgen (if needed)
+      - name: Install mockgen
         run: go install github.com/golang/mock/mockgen@latest
 
       - name: Generate mocks
@@ -28,20 +29,44 @@ jobs:
       - name: Run unit tests
         run: go test -v ./internal/...
 
-      - name: Set up Docker
-        uses: docker/setup-buildx-action@v3
-
       - name: Run integration tests (requires Docker)
         run: go test -v ./tests/integration/...
+
+      # Запуск PostgreSQL напрямую через docker run (без compose)
+      - name: Start PostgreSQL
+        run: |
+          docker run -d \
+            --name postgres \
+            -e POSTGRES_USER=user \
+            -e POSTGRES_PASSWORD=password \
+            -e POSTGRES_DB=todo \
+            -p 5432:5432 \
+            postgres:15-alpine
+
+      - name: Wait for PostgreSQL to be ready
+        run: |
+          for i in $(seq 1 20); do
+            docker exec postgres pg_isready -U user -d todo && echo "Postgres ready!" && break
+            echo "Waiting for postgres... attempt $i"
+            sleep 3
+          done
+
+      - name: Start app in background
+        run: go run ./cmd/api/main.go &
         env:
-          INTEGRATION: "true"
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USER: user
+          DB_PASSWORD: password
+          DB_NAME: todo
 
-      # Для E2E тестов нужно сначала запустить приложение и БД
-      - name: Start services with Docker Compose
-        run: docker-compose -f deployments/docker-compose.yml up -d
-
-      - name: Wait for services to be ready
-        run: sleep 10
+      - name: Wait for app to start
+        run: |
+          for i in $(seq 1 10); do
+            curl -sf http://localhost:8080/tasks && echo "App ready!" && break
+            echo "Waiting for app... attempt $i"
+            sleep 2
+          done
 
       - name: Run E2E tests
         run: go test -v ./tests/e2e/...
@@ -50,4 +75,6 @@ jobs:
 
       - name: Stop services
         if: always()
-        run: docker-compose -f deployments/docker-compose.yml down
+        run: |
+          docker stop postgres || true
+          docker rm postgres || true
